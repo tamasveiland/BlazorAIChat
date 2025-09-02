@@ -127,6 +127,7 @@ while(Console.ReadLine() is string query && !"exit".Equals(query, StringComparis
     //     sb.Append(message.ToString());
     // }
 
+
     await foreach (var message in chatClient.GetStreamingResponseAsync(messages, options))
     {
         Console.Write(message);

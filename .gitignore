@@ -369,3 +369,6 @@ FodyWeavers.xsd
 /BlazorAIChat/KNN/
 /BlazorAIChat/SFS/
 /BlazorAIChat/KeyRing/
+
+/BlazorAIChat/MCP/MCPClient/appsettings.Development.json
+**/appsettings.Development.json
