@@ -11,6 +11,7 @@ using System.Text;
 // Semantic Kernel
 using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.ChatCompletion;
+using System.Text.RegularExpressions;
 
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -109,9 +110,11 @@ It is important to keep the SKU ID always tight to the product name as this will
 messages.Add(systemMessage);
 
 var sb = new StringBuilder();
+bool rateLimiting = false;
 
 PromptForInput();
-while(Console.ReadLine() is string query && !"exit".Equals(query, StringComparison.OrdinalIgnoreCase))
+string query = string.Empty;
+while(rateLimiting == true || (query = Console.ReadLine()) != null && !"exit".Equals(query, StringComparison.OrdinalIgnoreCase) )
 {
     if (string.IsNullOrWhiteSpace(query))
     {
@@ -119,20 +122,45 @@ while(Console.ReadLine() is string query && !"exit".Equals(query, StringComparis
         continue;
     }
 
+    if (rateLimiting)
+    {
+        rateLimiting = false;
+    } 
+
     messages.Add(new ChatMessage(ChatRole.User, query));
 
-    // await foreach (var message in anthropicClient.GetStreamingResponseAsync(messages, options))
+    try
+    {
+        await foreach (var message in chatClient.GetStreamingResponseAsync(messages, options))
+        {
+            Console.Write(message);
+            sb.Append(message.ToString());
+        }
+    }
+    catch (System.ClientModel.ClientResultException ex)
+    {
+        if (ex.Status == 429)
+        {
+            TimeSpan delay = TryGetRetryAfter(ex) ?? TimeSpan.FromSeconds(60);
+            if (delay < TimeSpan.Zero) delay = TimeSpan.FromSeconds(1);
+            Console.WriteLine($"Rate limited — waiting {delay} before retrying...");
+            await Task.Delay(delay);
+            // retry the operation here
+            rateLimiting = true;
+            continue;
+        }
+        else
+        {
+            Console.WriteLine($"Error: {ex.Message}");
+        }
+    }
+
+
+    // await foreach (var message in chatClient.GetStreamingResponseAsync(messages, options))
     // {
     //     Console.Write(message);
     //     sb.Append(message.ToString());
     // }
-
-
-    await foreach (var message in chatClient.GetStreamingResponseAsync(messages, options))
-    {
-        Console.Write(message);
-        sb.Append(message.ToString());
-    }
 
     Console.WriteLine();
     sb.AppendLine();
@@ -179,3 +207,25 @@ static string GetCurrentSourceDirectory([CallerFilePath] string? currentFile = n
     Debug.Assert(!string.IsNullOrWhiteSpace(currentFile));
     return Path.GetDirectoryName(currentFile) ?? throw new InvalidOperationException("Unable to determine source directory.");
 }
+
+TimeSpan? ParseRetryAfter(string s)
+{
+    if (int.TryParse(s, out var secs)) return TimeSpan.FromSeconds(secs);
+    if (DateTimeOffset.TryParse(s, out var dt)) return dt - DateTimeOffset.UtcNow;
+    return null;
+}
+
+TimeSpan? TryGetRetryAfter(Exception ex)
+{
+    // find the string 'Please retry after xx seconds'
+    var match = Regex.Match(ex.Message, @"Please retry after (\d+) seconds");
+    if (match.Success)
+    {
+        return TimeSpan.FromSeconds(int.Parse(match.Groups[1].Value));
+    }
+
+    TimeSpan? delay = null;
+    delay = ParseRetryAfter(ex.Message);
+    return delay;
+}
+
